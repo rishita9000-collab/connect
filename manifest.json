@@ -1,0 +1,1 @@
+{"name":"Join","short_name":"Join","description":"Join photos and screenshots into one image","start_url":"./","scope":"./","display":"standalone","background_color":"#14202c","theme_color":"#14202c","icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}

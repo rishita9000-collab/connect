@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Join - screenshots into one image</title>
+<title>Join - photos and screenshots into one image</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#14202c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Join">
 <style>
 :root{--bg:#14202c;--panel:#1d2c3b;--line:#2f4357;--ink:#eef3f7;--mute:#93a7ba;--seam:#f2b84b;--seam-ink:#2a1d00}
 *{box-sizing:border-box}
@@ -35,21 +41,24 @@ h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
 #msg.err{color:#ff9d8f}
 #res{display:none;margin-top:10px}
 .strip{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#000}
-.strip img{display:block;width:100%;height:auto;-webkit-touch-callout:default}
+.strip img{display:block;width:100%;height:auto}
 .tab{position:absolute;background:var(--seam)}
 .tab.h{top:0;width:2px;height:14px}
 .tab.v{left:0;height:2px;width:14px}
 .hint{color:var(--mute);font-size:14px;margin:10px 0}
-a.save{display:inline-block;text-decoration:none;margin-top:4px}
+.acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.acts .go{width:auto;flex:1 1 200px}
+.acts a.go{background:transparent;color:var(--ink);border:1px solid var(--line);text-decoration:none;padding:13px}
+#off{color:var(--mute);font-size:13px;margin-top:26px;text-align:center}
 :focus-visible{outline:3px solid var(--seam);outline-offset:2px}
 </style>
 </head>
 <body>
 <main>
   <h1>Join</h1>
-  <p class="sub">Add the pieces of a screenshot. Join finds where they overlap and makes one full image.</p>
+  <p class="sub">Add the pieces of a photo or screenshot. Join finds where they overlap and makes one full image.</p>
 
-  <label class="drop" for="f"><b>Choose screenshots</b><span id="count">Pick all the pieces at once, in any order</span></label>
+  <label class="drop" for="f"><b>Choose pictures</b><span id="count">Pick all the pieces at once, in any order</span></label>
   <input class="pick" id="f" type="file" accept="image/*" multiple>
 
   <div id="thumbs"></div>
@@ -69,18 +78,22 @@ a.save{display:inline-block;text-decoration:none;margin-top:4px}
 
   <section id="res">
     <div class="strip" id="strip"><img id="out" alt="Joined image"></div>
-    <p class="hint">On a phone: press and hold the image, then choose Save to Photos. Small tabs on the edge mark where pieces met.</p>
+    <p class="hint">Nothing is cropped. Empty corners from uneven shots stay empty. Small tabs on the edge mark where pieces met.</p>
     <div class="chips" id="fmts">
       <button class="chip" data-v="png" aria-pressed="true">PNG</button>
       <button class="chip" data-v="jpg" aria-pressed="false">JPEG</button>
     </div>
-    <p><a class="chip save" id="dl" download="joined.png">Save image</a></p>
+    <div class="acts">
+      <button class="go" id="share">Share or save to Drive</button>
+      <a class="go" id="dl" download="joined.png">Download</a>
+    </div>
   </section>
+  <p id="off"></p>
 </main>
 
 <script>
 const $=s=>document.querySelector(s);
-let pcs=[],dir='auto',fmt='png',cv=null,seams=[],orient='h';
+let pcs=[],dir='auto',fmt='png',cv=null,seams=[],orient='h',curFile=null;
 
 /* ---------- loading ---------- */
 function readFile(f){return new Promise(ok=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>ok({im,src:r.result});im.onerror=()=>ok(null);im.src=r.result};r.onerror=()=>ok(null);r.readAsDataURL(f)})}
@@ -121,52 +134,65 @@ function gray(im,s){
   return{w,h,g};
 }
 function tr(a){const g=new Float32Array(a.w*a.h);for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++)g[x*a.h+y]=a.g[y*a.w+x];return{w:a.h,h:a.w,g}}
-/* best overlap: right w columns of A equal left w columns of B */
-function match(A,B,lo,hi){
-  const H=Math.min(A.h,B.h),ry=Math.max(1,Math.floor(H/60));let best={w:0,s:999};
-  for(let w=lo;w<=hi;w++){
-    const xs=Math.max(1,Math.floor(w/40));let sum=0,n=0,m=0,m2=0;
-    for(let y=0;y<H;y+=ry)for(let x=0;x<w;x+=xs){
-      const a=A.g[y*A.w+A.w-w+x],b=B.g[y*B.w+x];sum+=Math.abs(a-b);m+=b;m2+=b*b;n++;
+/* A's right w columns vs B's left w columns; B row y matches A row y+dy. Returns 1-correlation (0 = perfect). */
+function ncc(A,B,w,dy,ny,nx){
+  const y0=Math.max(0,-dy),y1=Math.min(B.h,A.h-dy),span=y1-y0;
+  if(span<Math.min(A.h,B.h)*.5)return 9;
+  let sa=0,sb=0,saa=0,sbb=0,sab=0,n=0;
+  const ys=Math.max(1,span/ny),xs=Math.max(1,w/nx),ny2=Math.min(ny,span),nx2=Math.min(nx,w);
+  for(let yy=0;yy<ny2;yy++){
+    const y=y0+Math.min(span-1,Math.floor(yy*ys)),ra=(y+dy)*A.w+A.w-w,rb=y*B.w;
+    for(let xx=0;xx<nx2;xx++){
+      const x=Math.min(w-1,Math.floor(xx*xs)),a=A.g[ra+x],b=B.g[rb+x];
+      sa+=a;sb+=b;saa+=a*a;sbb+=b*b;sab+=a*b;n++;
     }
-    m/=n;if(Math.sqrt(Math.max(0,m2/n-m*m))<5)continue; /* skip flat, unreliable areas */
-    const s=sum/n;if(s<best.s)best={w,s};
   }
-  return best;
+  const va=n*saa-sa*sa,vb=n*sbb-sb*sb;
+  if(va<n*n*16||vb<n*n*16)return 9; /* too flat to trust */
+  return 1-(n*sab-sa*sb)/Math.sqrt(va*vb);
 }
-const GOOD=14;
+/* small overlaps are easy to match by chance, so they are charged a penalty */
+function search(A,B,wl,wh,dl,dh,ws,ds,ny,nx,mm){
+  let b={c:9,w:0,dy:0};
+  for(let w=wl;w<=wh;w+=ws){
+    const pen=.3*Math.max(0,1-w/(.4*mm));
+    for(let dy=dl;dy<=dh;dy+=ds){const c=ncc(A,B,w,dy,ny,nx)+pen;if(c<b.c)b={c,w,dy}}
+  }
+  return b;
+}
+const GOOD=.3;
 let G,F,memo;
 function prep(){
-  G=pcs.map(p=>{const s=Math.min(1,300/Math.max(p.im.naturalWidth,p.im.naturalHeight));return{s,h:gray(p.im,s)}});
-  G.forEach(o=>o.v=tr(o.h));
+  G=pcs.map(p=>{const s=Math.min(1,160/Math.max(p.im.naturalWidth,p.im.naturalHeight));const h=gray(p.im,s);return{h,v:tr(h)}});
   F=pcs.map(()=>({}));memo={};
 }
 function fine(i,o){
-  if(!F[i][o]){const im=pcs[i].im,s=Math.min(1,1500/Math.max(im.naturalWidth,im.naturalHeight));const g=gray(im,s);F[i][o]=o==='h'?g:tr(g)}
+  if(!F[i][o]){const im=pcs[i].im,s=Math.min(1,700/Math.max(im.naturalWidth,im.naturalHeight));const g=gray(im,s);F[i][o]=o==='h'?g:tr(g)}
   return F[i][o];
 }
+/* best join of piece i (first) and piece j (second) along orientation o */
 function pair(i,j,o){
   const k=i+'_'+j+'_'+o;if(memo[k])return memo[k];
-  const A=G[i][o],B=G[j][o],m=Math.min(A.w,B.w);
-  const c=match(A,B,Math.max(3,Math.round(m*.05)),Math.round(m*.9));
-  let r={ov:0,s:60};
-  if(c.w&&c.s<=GOOD){
-    const FA=fine(i,o),FB=fine(j,o),q=FA.w/A.w,mf=Math.min(FA.w,FB.w);
-    const f=match(FA,FB,Math.max(3,Math.floor(c.w*q)-3),Math.min(mf-1,Math.ceil(c.w*q)+3));
-    const nat=o==='h'?pcs[i].im.naturalWidth:pcs[i].im.naturalHeight;
-    r={ov:Math.round((f.w||c.w*q)*nat/FA.w),s:c.s};
+  const A=G[i][o],B=G[j][o],m=Math.min(A.w,B.w),D=Math.round(Math.min(A.h,B.h)*.25);
+  const c=search(A,B,Math.max(4,Math.round(m*.08)),Math.round(m*.8),-D,D,2,2,40,24,m);
+  let r={ov:0,dy:0,c:1};
+  if(c.c<=GOOD){
+    const FA=fine(i,o),FB=fine(j,o),q=FA.w/A.w,mf=Math.min(FA.w,FB.w),e=Math.ceil(q)+2;
+    const f=search(FA,FB,Math.max(4,Math.round(c.w*q)-e),Math.min(mf,Math.round(c.w*q)+e),Math.round(c.dy*q)-e,Math.round(c.dy*q)+e,1,1,60,32,mf);
+    const im=pcs[i].im,nA=o==='h'?im.naturalWidth:im.naturalHeight,nC=o==='h'?im.naturalHeight:im.naturalWidth;
+    r={ov:Math.round(f.w*nA/FA.w),dy:Math.round(f.dy*nC/FA.h),c:c.c};
   }
   return memo[k]=r;
 }
 function chain(o,auto){
   const n=pcs.length;
-  if(!auto){const ord=[...Array(n).keys()];let t=0;for(let k=0;k<n-1;k++)t+=pair(ord[k],ord[k+1],o).s;return{ord,t}}
+  if(!auto){const ord=[...Array(n).keys()];let t=0;for(let k=0;k<n-1;k++)t+=pair(ord[k],ord[k+1],o).c;return{ord,t}}
   let best=null;
   for(let st=0;st<n;st++){
     const used=new Set([st]),ord=[st];let t=0;
     while(ord.length<n){
       let bj=-1,bs=1e9;const c=ord[ord.length-1];
-      for(let j=0;j<n;j++)if(!used.has(j)){const s=pair(c,j,o).s;if(s<bs){bs=s;bj=j}}
+      for(let j=0;j<n;j++)if(!used.has(j)){const s=pair(c,j,o).c;if(s<bs){bs=s;bj=j}}
       used.add(bj);ord.push(bj);t+=bs;
     }
     if(!best||t<best.t)best={ord,t};
@@ -178,39 +204,71 @@ function chain(o,auto){
 const wait=()=>new Promise(r=>setTimeout(r,40));
 function say(t,err){const m=$('#msg');m.textContent=t;m.className=err?'err':''}
 $('#go').onclick=async()=>{
-  say('Looking for the overlaps...');$('#go').disabled=true;await wait();
+  say('Looking for the overlaps. This can take a few seconds...');$('#go').disabled=true;await wait();
   try{
     prep();const auto=$('#auto').checked;
     let o=dir,res;
     if(dir==='auto'){const a=chain('h',auto),b=chain('v',auto);o=a.t<=b.t?'h':'v';res=o==='h'?a:b}
     else res=chain(dir,auto);
-    orient=o;
-    const ord=res.ord,ps=ord.map(i=>pcs[i].im),ovs=[];let miss=[];
-    for(let k=0;k<ord.length-1;k++){const r=pair(ord[k],ord[k+1],o);ovs.push(r.ov);if(!r.ov)miss.push(k+1)}
-    const H=o==='h';let pos=[0],total=0;
-    ps.forEach((im,k)=>{const len=H?im.naturalWidth:im.naturalHeight;pos.push(pos[k]+len-(ovs[k]||0))});
-    const last=ps[ps.length-1];total=pos[ps.length-1]+(H?last.naturalWidth:last.naturalHeight);
-    const cross=Math.max(...ps.map(im=>H?im.naturalHeight:im.naturalWidth));
+    orient=o;const H=o==='h',ord=res.ord,P=[],miss=[];
+    ord.forEach((idx,k)=>{
+      const im=pcs[idx].im,len=H?im.naturalWidth:im.naturalHeight,cl=H?im.naturalHeight:im.naturalWidth;
+      if(k===0){P.push({im,a:0,c:0,len,cl,ov:0});return}
+      const r=pair(ord[k-1],idx,o),pa=P[k-1];
+      if(!r.ov)miss.push(k);
+      P.push({im,a:pa.a+pa.len-r.ov,c:pa.c+r.dy,len,cl,ov:r.ov});
+    });
+    const minC=Math.min(...P.map(p=>p.c));P.forEach(p=>p.c-=minC);
+    const total=Math.max(...P.map(p=>p.a+p.len)),cross=Math.max(...P.map(p=>p.c+p.cl));
     const W=H?total:cross,Ht=H?cross:total;
     if(W*Ht>9e7){say('The joined image would be too large for this browser. Try fewer or smaller pieces.',1);$('#go').disabled=false;return}
     const c=document.createElement('canvas');c.width=W;c.height=Ht;const x=c.getContext('2d');
-    ps.forEach((im,k)=>x.drawImage(im,H?pos[k]:0,H?0:pos[k]));
-    cv=c;seams=pos.slice(1,ps.length-0).slice(0,ps.length-1).map(p=>p/total);
-    /* seam = where the next piece starts */
+    P.forEach(p=>x.drawImage(p.im,H?p.a:p.c,H?p.c:p.a));
+    /* soften each seam: fade the earlier piece out across the overlap */
+    for(let k=1;k<P.length;k++){
+      const A=P[k-1],ov=P[k].ov;if(!ov)continue;
+      const t=document.createElement('canvas'),tx=t.getContext('2d');
+      if(H){t.width=ov;t.height=A.cl;tx.drawImage(A.im,A.len-ov,0,ov,A.cl,0,0,ov,A.cl)}
+      else{t.width=A.cl;t.height=ov;tx.drawImage(A.im,0,A.len-ov,A.cl,ov,0,0,A.cl,ov)}
+      const g=H?tx.createLinearGradient(0,0,ov,0):tx.createLinearGradient(0,0,0,ov);
+      g.addColorStop(0,'rgba(0,0,0,1)');g.addColorStop(1,'rgba(0,0,0,0)');
+      tx.globalCompositeOperation='destination-in';tx.fillStyle=g;tx.fillRect(0,0,t.width,t.height);
+      x.drawImage(t,H?A.a+A.len-ov:A.c,H?A.c:A.a+A.len-ov);
+    }
+    cv=c;seams=P.slice(1).map(p=>p.a/total);
     pcs=ord.map(i=>pcs[i]);show();out();
-    say(miss.length?'Joined. No overlap was found between pieces '+miss.map(k=>k+' and '+(k+1)).join(', ')+', so they were placed edge to edge. Use the arrows to fix the order and join again.':'Joined '+ps.length+' pieces.');
+    say(miss.length?'Joined, but no overlap was found at piece '+miss.map(k=>(k)+' to '+(k+1)).join(', ')+'. Those were placed edge to edge. Use the arrows to change the order and join again.':'Joined '+P.length+' pieces.');
   }catch(e){say('Something went wrong while joining. Try again with fewer pieces.',1)}
   $('#go').disabled=pcs.length<2;
 };
+
+/* ---------- result, share, save ---------- */
 function out(){
-  const jpg=fmt==='jpg';let src=cv;
-  if(jpg){src=document.createElement('canvas');src.width=cv.width;src.height=cv.height;const x=src.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,src.width,src.height);x.drawImage(cv,0,0)}
-  const url=src.toDataURL(jpg?'image/jpeg':'image/png',.92);
-  $('#out').src=url;const a=$('#dl');a.href=url;a.download='joined.'+(jpg?'jpg':'png');
-  const s=$('#strip');[...s.querySelectorAll('.tab')].forEach(t=>t.remove());
-  seams.forEach(f=>{const t=document.createElement('div');t.className='tab '+orient;if(orient==='h')t.style.left=(f*100)+'%';else t.style.top=(f*100)+'%';s.appendChild(t)});
-  $('#res').style.display='block';$('#res').scrollIntoView({behavior:'smooth',block:'start'});
+  const jpg=fmt==='jpg',type=jpg?'image/jpeg':'image/png';let s=cv;
+  if(jpg){s=document.createElement('canvas');s.width=cv.width;s.height=cv.height;const x=s.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,s.width,s.height);x.drawImage(cv,0,0)}
+  s.toBlob(b=>{
+    if(!b){say('Could not create the image. Try fewer or smaller pieces.',1);return}
+    curFile=new File([b],'joined.'+(jpg?'jpg':'png'),{type});
+    const r=new FileReader();
+    r.onload=()=>{
+      $('#out').src=r.result;const a=$('#dl');a.href=r.result;a.download=curFile.name;
+      const st=$('#strip');[...st.querySelectorAll('.tab')].forEach(t=>t.remove());
+      seams.forEach(f=>{const t=document.createElement('div');t.className='tab '+orient;if(orient==='h')t.style.left=(f*100)+'%';else t.style.top=(f*100)+'%';st.appendChild(t)});
+      $('#res').style.display='block';$('#res').scrollIntoView({behavior:'smooth',block:'start'});
+    };
+    r.readAsDataURL(b);
+  },type,.92);
 }
+$('#share').onclick=async()=>{
+  if(!curFile)return;
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[curFile]}))await navigator.share({files:[curFile],title:'Joined image'});
+    else{$('#dl').click();say('Sharing is not available here, so the image was downloaded instead.')}
+  }catch(e){if(e.name!=='AbortError')say('Sharing did not work. Use Download instead.',1)}
+};
+
+/* ---------- offline ---------- */
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('#off').textContent='Ready to work offline.'}).catch(()=>{});
 </script>
 </body>
 </html>
