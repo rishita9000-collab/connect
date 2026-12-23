@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join - screenshots into one image</title>
+<style>
+:root{--bg:#14202c;--panel:#1d2c3b;--line:#2f4357;--ink:#eef3f7;--mute:#93a7ba;--seam:#f2b84b;--seam-ink:#2a1d00}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Avenir Next",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:640px;margin:0 auto;padding:28px 18px 60px}
+h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
+.sub{color:var(--mute);margin:0 0 22px;max-width:46ch}
+.pick{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.drop{display:block;border:2px dashed var(--line);border-radius:14px;padding:26px 16px;text-align:center;cursor:pointer;background:var(--panel)}
+.drop b{display:block;font-size:18px}
+.drop span{color:var(--mute);font-size:14px}
+.drop:focus-within,.drop:hover{border-color:var(--seam)}
+#thumbs{display:flex;gap:10px;overflow-x:auto;padding:14px 0 6px}
+.th{flex:0 0 auto;width:112px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px}
+.th img{display:block;width:100%;height:84px;object-fit:cover;border-radius:6px}
+.th div{display:flex;justify-content:space-between;margin-top:6px}
+.th button{all:unset;cursor:pointer;width:30px;height:30px;text-align:center;line-height:30px;border-radius:6px;background:var(--bg);color:var(--ink)}
+.th button:active{background:var(--line)}
+.row{margin:16px 0 6px;color:var(--mute);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.chip{all:unset;cursor:pointer;padding:7px 14px;border-radius:99px;border:1px solid var(--line);color:var(--ink);font-size:15px}
+.chip[aria-pressed=true]{background:var(--seam);border-color:var(--seam);color:var(--seam-ink);font-weight:600}
+.chk{display:flex;gap:10px;align-items:center;margin:16px 0;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--seam)}
+.go{all:unset;box-sizing:border-box;display:block;width:100%;text-align:center;cursor:pointer;background:var(--seam);color:var(--seam-ink);font-weight:700;font-size:17px;padding:14px;border-radius:12px}
+.go:disabled{opacity:.4;cursor:default}
+#msg{min-height:24px;margin:12px 0;color:var(--mute);font-size:14px}
+#msg.err{color:#ff9d8f}
+#res{display:none;margin-top:10px}
+.strip{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#000}
+.strip img{display:block;width:100%;height:auto;-webkit-touch-callout:default}
+.tab{position:absolute;background:var(--seam)}
+.tab.h{top:0;width:2px;height:14px}
+.tab.v{left:0;height:2px;width:14px}
+.hint{color:var(--mute);font-size:14px;margin:10px 0}
+a.save{display:inline-block;text-decoration:none;margin-top:4px}
+:focus-visible{outline:3px solid var(--seam);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Join</h1>
+  <p class="sub">Add the pieces of a screenshot. Join finds where they overlap and makes one full image.</p>
+
+  <label class="drop" for="f"><b>Choose screenshots</b><span id="count">Pick all the pieces at once, in any order</span></label>
+  <input class="pick" id="f" type="file" accept="image/*" multiple>
+
+  <div id="thumbs"></div>
+
+  <div class="row">Direction
+    <div class="chips" id="dirs">
+      <button class="chip" data-v="auto" aria-pressed="true">Auto</button>
+      <button class="chip" data-v="h" aria-pressed="false">Side by side</button>
+      <button class="chip" data-v="v" aria-pressed="false">Top to bottom</button>
+    </div>
+  </div>
+
+  <label class="chk"><input type="checkbox" id="auto" checked> Find the order for me</label>
+
+  <button class="go" id="go" disabled>Join</button>
+  <div id="msg" role="status"></div>
+
+  <section id="res">
+    <div class="strip" id="strip"><img id="out" alt="Joined image"></div>
+    <p class="hint">On a phone: press and hold the image, then choose Save to Photos. Small tabs on the edge mark where pieces met.</p>
+    <div class="chips" id="fmts">
+      <button class="chip" data-v="png" aria-pressed="true">PNG</button>
+      <button class="chip" data-v="jpg" aria-pressed="false">JPEG</button>
+    </div>
+    <p><a class="chip save" id="dl" download="joined.png">Save image</a></p>
+  </section>
+</main>
+
+<script>
+const $=s=>document.querySelector(s);
+let pcs=[],dir='auto',fmt='png',cv=null,seams=[],orient='h';
+
+/* ---------- loading ---------- */
+function readFile(f){return new Promise(ok=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>ok({im,src:r.result});im.onerror=()=>ok(null);im.src=r.result};r.onerror=()=>ok(null);r.readAsDataURL(f)})}
+$('#f').onchange=async e=>{
+  const fs=[...e.target.files];e.target.value='';
+  const got=(await Promise.all(fs.map(readFile))).filter(Boolean);
+  pcs=pcs.concat(got);show();
+};
+function show(){
+  const t=$('#thumbs');t.innerHTML='';
+  pcs.forEach((p,i)=>{
+    const d=document.createElement('div');d.className='th';
+    d.innerHTML='<img alt="Piece '+(i+1)+'" src="'+p.src+'"><div><button data-a="l" data-i="'+i+'" aria-label="Move earlier">&#8249;</button><button data-a="x" data-i="'+i+'" aria-label="Remove">&#215;</button><button data-a="r" data-i="'+i+'" aria-label="Move later">&#8250;</button></div>';
+    t.appendChild(d);
+  });
+  $('#count').textContent=pcs.length?pcs.length+' piece'+(pcs.length>1?'s':'')+' added. Tap to add more.':'Pick all the pieces at once, in any order';
+  $('#go').disabled=pcs.length<2;
+}
+$('#thumbs').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const i=+b.dataset.i,a=b.dataset.a;
+  if(a==='x')pcs.splice(i,1);
+  else if(a==='l'&&i>0)[pcs[i-1],pcs[i]]=[pcs[i],pcs[i-1]];
+  else if(a==='r'&&i<pcs.length-1)[pcs[i+1],pcs[i]]=[pcs[i],pcs[i+1]];
+  show();
+};
+function chips(box,cb){$(box).onclick=e=>{const b=e.target.closest('.chip');if(!b)return;[...$(box).children].forEach(c=>c.setAttribute('aria-pressed',c===b));cb(b.dataset.v)}}
+chips('#dirs',v=>dir=v);
+chips('#fmts',v=>{fmt=v;if(cv)out()});
+
+/* ---------- matching ---------- */
+function gray(im,s){
+  const w=Math.max(1,Math.round(im.naturalWidth*s)),h=Math.max(1,Math.round(im.naturalHeight*s));
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(im,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data,g=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++)g[i]=.299*d[4*i]+.587*d[4*i+1]+.114*d[4*i+2];
+  return{w,h,g};
+}
+function tr(a){const g=new Float32Array(a.w*a.h);for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++)g[x*a.h+y]=a.g[y*a.w+x];return{w:a.h,h:a.w,g}}
+/* best overlap: right w columns of A equal left w columns of B */
+function match(A,B,lo,hi){
+  const H=Math.min(A.h,B.h),ry=Math.max(1,Math.floor(H/60));let best={w:0,s:999};
+  for(let w=lo;w<=hi;w++){
+    const xs=Math.max(1,Math.floor(w/40));let sum=0,n=0,m=0,m2=0;
+    for(let y=0;y<H;y+=ry)for(let x=0;x<w;x+=xs){
+      const a=A.g[y*A.w+A.w-w+x],b=B.g[y*B.w+x];sum+=Math.abs(a-b);m+=b;m2+=b*b;n++;
+    }
+    m/=n;if(Math.sqrt(Math.max(0,m2/n-m*m))<5)continue; /* skip flat, unreliable areas */
+    const s=sum/n;if(s<best.s)best={w,s};
+  }
+  return best;
+}
+const GOOD=14;
+let G,F,memo;
+function prep(){
+  G=pcs.map(p=>{const s=Math.min(1,300/Math.max(p.im.naturalWidth,p.im.naturalHeight));return{s,h:gray(p.im,s)}});
+  G.forEach(o=>o.v=tr(o.h));
+  F=pcs.map(()=>({}));memo={};
+}
+function fine(i,o){
+  if(!F[i][o]){const im=pcs[i].im,s=Math.min(1,1500/Math.max(im.naturalWidth,im.naturalHeight));const g=gray(im,s);F[i][o]=o==='h'?g:tr(g)}
+  return F[i][o];
+}
+function pair(i,j,o){
+  const k=i+'_'+j+'_'+o;if(memo[k])return memo[k];
+  const A=G[i][o],B=G[j][o],m=Math.min(A.w,B.w);
+  const c=match(A,B,Math.max(3,Math.round(m*.05)),Math.round(m*.9));
+  let r={ov:0,s:60};
+  if(c.w&&c.s<=GOOD){
+    const FA=fine(i,o),FB=fine(j,o),q=FA.w/A.w,mf=Math.min(FA.w,FB.w);
+    const f=match(FA,FB,Math.max(3,Math.floor(c.w*q)-3),Math.min(mf-1,Math.ceil(c.w*q)+3));
+    const nat=o==='h'?pcs[i].im.naturalWidth:pcs[i].im.naturalHeight;
+    r={ov:Math.round((f.w||c.w*q)*nat/FA.w),s:c.s};
+  }
+  return memo[k]=r;
+}
+function chain(o,auto){
+  const n=pcs.length;
+  if(!auto){const ord=[...Array(n).keys()];let t=0;for(let k=0;k<n-1;k++)t+=pair(ord[k],ord[k+1],o).s;return{ord,t}}
+  let best=null;
+  for(let st=0;st<n;st++){
+    const used=new Set([st]),ord=[st];let t=0;
+    while(ord.length<n){
+      let bj=-1,bs=1e9;const c=ord[ord.length-1];
+      for(let j=0;j<n;j++)if(!used.has(j)){const s=pair(c,j,o).s;if(s<bs){bs=s;bj=j}}
+      used.add(bj);ord.push(bj);t+=bs;
+    }
+    if(!best||t<best.t)best={ord,t};
+  }
+  return best;
+}
+
+/* ---------- join ---------- */
+const wait=()=>new Promise(r=>setTimeout(r,40));
+function say(t,err){const m=$('#msg');m.textContent=t;m.className=err?'err':''}
+$('#go').onclick=async()=>{
+  say('Looking for the overlaps...');$('#go').disabled=true;await wait();
+  try{
+    prep();const auto=$('#auto').checked;
+    let o=dir,res;
+    if(dir==='auto'){const a=chain('h',auto),b=chain('v',auto);o=a.t<=b.t?'h':'v';res=o==='h'?a:b}
+    else res=chain(dir,auto);
+    orient=o;
+    const ord=res.ord,ps=ord.map(i=>pcs[i].im),ovs=[];let miss=[];
+    for(let k=0;k<ord.length-1;k++){const r=pair(ord[k],ord[k+1],o);ovs.push(r.ov);if(!r.ov)miss.push(k+1)}
+    const H=o==='h';let pos=[0],total=0;
+    ps.forEach((im,k)=>{const len=H?im.naturalWidth:im.naturalHeight;pos.push(pos[k]+len-(ovs[k]||0))});
+    const last=ps[ps.length-1];total=pos[ps.length-1]+(H?last.naturalWidth:last.naturalHeight);
+    const cross=Math.max(...ps.map(im=>H?im.naturalHeight:im.naturalWidth));
+    const W=H?total:cross,Ht=H?cross:total;
+    if(W*Ht>9e7){say('The joined image would be too large for this browser. Try fewer or smaller pieces.',1);$('#go').disabled=false;return}
+    const c=document.createElement('canvas');c.width=W;c.height=Ht;const x=c.getContext('2d');
+    ps.forEach((im,k)=>x.drawImage(im,H?pos[k]:0,H?0:pos[k]));
+    cv=c;seams=pos.slice(1,ps.length-0).slice(0,ps.length-1).map(p=>p/total);
+    /* seam = where the next piece starts */
+    pcs=ord.map(i=>pcs[i]);show();out();
+    say(miss.length?'Joined. No overlap was found between pieces '+miss.map(k=>k+' and '+(k+1)).join(', ')+', so they were placed edge to edge. Use the arrows to fix the order and join again.':'Joined '+ps.length+' pieces.');
+  }catch(e){say('Something went wrong while joining. Try again with fewer pieces.',1)}
+  $('#go').disabled=pcs.length<2;
+};
+function out(){
+  const jpg=fmt==='jpg';let src=cv;
+  if(jpg){src=document.createElement('canvas');src.width=cv.width;src.height=cv.height;const x=src.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,src.width,src.height);x.drawImage(cv,0,0)}
+  const url=src.toDataURL(jpg?'image/jpeg':'image/png',.92);
+  $('#out').src=url;const a=$('#dl');a.href=url;a.download='joined.'+(jpg?'jpg':'png');
+  const s=$('#strip');[...s.querySelectorAll('.tab')].forEach(t=>t.remove());
+  seams.forEach(f=>{const t=document.createElement('div');t.className='tab '+orient;if(orient==='h')t.style.left=(f*100)+'%';else t.style.top=(f*100)+'%';s.appendChild(t)});
+  $('#res').style.display='block';$('#res').scrollIntoView({behavior:'smooth',block:'start'});
+}
+</script>
+</body>
+</html>
