@@ -37,7 +37,7 @@ h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
 .chk input{width:20px;height:20px;accent-color:var(--seam)}
 .go{all:unset;box-sizing:border-box;display:block;width:100%;text-align:center;cursor:pointer;background:var(--seam);color:var(--seam-ink);font-weight:700;font-size:17px;padding:14px;border-radius:12px}
 .go:disabled{opacity:.4;cursor:default}
-#msg{min-height:24px;margin:12px 0;color:var(--mute);font-size:14px}
+#msg{min-height:24px;margin:12px 0;color:var(--mute);font-size:14px;white-space:pre-line}
 #msg.err{color:#ff9d8f}
 #res{display:none;margin-top:10px}
 .strip{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#000}
@@ -65,8 +65,7 @@ h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
 
   <div class="row">Direction
     <div class="chips" id="dirs">
-      <button class="chip" data-v="auto" aria-pressed="true">Auto</button>
-      <button class="chip" data-v="h" aria-pressed="false">Side by side</button>
+      <button class="chip" data-v="h" aria-pressed="true">Side by side</button>
       <button class="chip" data-v="v" aria-pressed="false">Top to bottom</button>
     </div>
   </div>
@@ -93,7 +92,7 @@ h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
 
 <script>
 const $=s=>document.querySelector(s);
-let pcs=[],dir='auto',fmt='png',cv=null,seams=[],orient='h',curFile=null;
+let pcs=[],dir='h',fmt='png',cv=null,seams=[],orient='h',curFile=null;
 
 /* ---------- loading ---------- */
 function readFile(f){return new Promise(ok=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>ok({im,src:r.result});im.onerror=()=>ok(null);im.src=r.result};r.onerror=()=>ok(null);r.readAsDataURL(f)})}
@@ -174,7 +173,7 @@ function fine(i,o){
 function pair(i,j,o){
   const k=i+'_'+j+'_'+o;if(memo[k])return memo[k];
   const A=G[i][o],B=G[j][o],m=Math.min(A.w,B.w),D=Math.round(Math.min(A.h,B.h)*.25);
-  const c=search(A,B,Math.max(4,Math.round(m*.08)),Math.round(m*.8),-D,D,2,2,40,24,m);
+  const c=search(A,B,Math.max(4,Math.round(m*.08)),Math.round(m*.95),-D,D,2,2,40,24,m);
   let r={ov:0,dy:0,c:1};
   if(c.c<=GOOD){
     const FA=fine(i,o),FB=fine(j,o),q=FA.w/A.w,mf=Math.min(FA.w,FB.w),e=Math.ceil(q)+2;
@@ -184,20 +183,24 @@ function pair(i,j,o){
   }
   return memo[k]=r;
 }
-function chain(o,auto){
-  const n=pcs.length;
-  if(!auto){const ord=[...Array(n).keys()];let t=0;for(let k=0;k<n-1;k++)t+=pair(ord[k],ord[k+1],o).c;return{ord,t}}
-  let best=null;
-  for(let st=0;st<n;st++){
-    const used=new Set([st]),ord=[st];let t=0;
-    while(ord.length<n){
-      let bj=-1,bs=1e9;const c=ord[ord.length-1];
-      for(let j=0;j<n;j++)if(!used.has(j)){const s=pair(c,j,o).c;if(s<bs){bs=s;bj=j}}
-      used.add(bj);ord.push(bj);t+=bs;
-    }
-    if(!best||t<best.t)best={ord,t};
+/* Order pieces by where each one sits along the axis, using the best link to any piece already placed.
+   This still works when every photo overlaps several others. */
+function order(o,auto){
+  const n=pcs.length,idx=[...Array(n).keys()];
+  if(!auto)return{ord:idx};
+  const len=i=>o==='h'?pcs[i].im.naturalWidth:pcs[i].im.naturalHeight;
+  const edge=(i,j)=>{
+    const f=pair(i,j,o),b=pair(j,i,o);
+    return f.c<=b.c?{c:f.c,d:len(i)-f.ov,ok:f.ov>0}:{c:b.c,d:-(len(j)-b.ov),ok:b.ov>0};
+  };
+  const pos=new Array(n).fill(null),done=[0];pos[0]=0;
+  while(done.length<n){
+    let best=null;
+    for(const i of done)for(const j of idx)if(pos[j]===null){const e=edge(i,j);if(e.ok&&(!best||e.c<best.e.c))best={i,j,e}}
+    if(best){pos[best.j]=pos[best.i]+best.e.d;done.push(best.j)}
+    else{const j=idx.find(x=>pos[x]===null);pos[j]=Math.max(...done.map(i=>pos[i]+len(i)));done.push(j)}
   }
-  return best;
+  return{ord:idx.slice().sort((x,y)=>pos[x]-pos[y]||x-y)};
 }
 
 /* ---------- join ---------- */
@@ -207,9 +210,7 @@ $('#go').onclick=async()=>{
   say('Looking for the overlaps. This can take a few seconds...');$('#go').disabled=true;await wait();
   try{
     prep();const auto=$('#auto').checked;
-    let o=dir,res;
-    if(dir==='auto'){const a=chain('h',auto),b=chain('v',auto);o=a.t<=b.t?'h':'v';res=o==='h'?a:b}
-    else res=chain(dir,auto);
+    const o=dir,res=order(o,auto);
     orient=o;const H=o==='h',ord=res.ord,P=[],miss=[];
     ord.forEach((idx,k)=>{
       const im=pcs[idx].im,len=H?im.naturalWidth:im.naturalHeight,cl=H?im.naturalHeight:im.naturalWidth;
@@ -237,7 +238,8 @@ $('#go').onclick=async()=>{
     }
     cv=c;seams=P.slice(1).map(p=>p.a/total);
     pcs=ord.map(i=>pcs[i]);show();out();
-    say(miss.length?'Joined, but no overlap was found at piece '+miss.map(k=>(k)+' to '+(k+1)).join(', ')+'. Those were placed edge to edge. Use the arrows to change the order and join again.':'Joined '+P.length+' pieces.');
+    const rep=P.slice(1).map((p,k)=>'Piece '+(k+1)+' and '+(k+2)+': '+(p.ov?'matched, overlap '+Math.round(p.ov/P[k].len*100)+'%':'no match'));
+    say((miss.length?'Joined, but '+miss.length+' join'+(miss.length>1?'s were':' was')+' not matched and placed edge to edge. Use the arrows to change the order and join again.':'Joined '+P.length+' pieces.')+'\n'+rep.join('\n'));
   }catch(e){say('Something went wrong while joining. Try again with fewer pieces.',1)}
   $('#go').disabled=pcs.length<2;
 };
