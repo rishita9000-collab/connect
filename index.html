@@ -77,7 +77,8 @@ h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
 
   <section id="res">
     <div class="strip" id="strip"><img id="out" alt="Joined image"></div>
-    <p class="hint">Nothing is cropped. Empty corners from uneven shots stay empty. Small tabs on the edge mark where pieces met.</p>
+    <p class="hint">Empty corners from uneven shots are filled from the nearest edge of the picture. Small tabs on the edge mark where pieces met.</p>
+    <label class="chk"><input type="checkbox" id="crop"> Crop edges (cuts away the filled corners)</label>
     <div class="chips" id="fmts">
       <button class="chip" data-v="png" aria-pressed="true">PNG</button>
       <button class="chip" data-v="jpg" aria-pressed="false">JPEG</button>
@@ -92,7 +93,7 @@ h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
 
 <script>
 const $=s=>document.querySelector(s);
-let pcs=[],dir='h',fmt='png',cv=null,seams=[],orient='h',curFile=null;
+let pcs=[],dir='h',fmt='png',cv=null,seams=[],orient='h',curFile=null,cropBox=null;
 
 /* ---------- loading ---------- */
 function readFile(f){return new Promise(ok=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>ok({im,src:r.result});im.onerror=()=>ok(null);im.src=r.result};r.onerror=()=>ok(null);r.readAsDataURL(f)})}
@@ -122,6 +123,7 @@ $('#thumbs').onclick=e=>{
 function chips(box,cb){$(box).onclick=e=>{const b=e.target.closest('.chip');if(!b)return;[...$(box).children].forEach(c=>c.setAttribute('aria-pressed',c===b));cb(b.dataset.v)}}
 chips('#dirs',v=>dir=v);
 chips('#fmts',v=>{fmt=v;if(cv)out()});
+$('#crop').onchange=()=>{if(cv)out()};
 
 /* ---------- matching ---------- */
 function gray(im,s){
@@ -236,6 +238,15 @@ $('#go').onclick=async()=>{
       tx.globalCompositeOperation='destination-in';tx.fillStyle=g;tx.fillRect(0,0,t.width,t.height);
       x.drawImage(t,H?A.a+A.len-ov:A.c,H?A.c:A.a+A.len-ov);
     }
+    /* fill the empty corners by stretching the nearest edge row/column of the picture (drawn behind everything) */
+    x.globalCompositeOperation='destination-over';
+    const top=[...P].sort((p,q)=>p.c-q.c),bot=[...P].sort((p,q)=>(q.c+q.cl)-(p.c+p.cl));
+    top.forEach(p=>{if(p.c<=0)return;if(H)x.drawImage(p.im,0,0,p.len,1,p.a,0,p.len,p.c);else x.drawImage(p.im,0,0,1,p.len,0,p.a,p.c,p.len)});
+    bot.forEach(p=>{const e=p.c+p.cl,rest=(H?Ht:W)-e;if(rest<=0)return;if(H)x.drawImage(p.im,0,p.cl-1,p.len,1,p.a,e,p.len,rest);else x.drawImage(p.im,p.cl-1,0,1,p.len,e,p.a,rest,p.len)});
+    x.globalCompositeOperation='source-over';
+    /* area covered by every piece = what "Crop edges" keeps */
+    const c0=Math.max(...P.map(p=>p.c)),c1=Math.min(...P.map(p=>p.c+p.cl));
+    cropBox=H?{x:0,y:c0,w:W,h:Math.max(1,c1-c0)}:{x:c0,y:0,w:Math.max(1,c1-c0),h:Ht};
     cv=c;seams=P.slice(1).map(p=>p.a/total);
     pcs=ord.map(i=>pcs[i]);show();out();
     const rep=P.slice(1).map((p,k)=>'Piece '+(k+1)+' and '+(k+2)+': '+(p.ov?'matched, overlap '+Math.round(p.ov/P[k].len*100)+'%':'no match'));
@@ -246,8 +257,10 @@ $('#go').onclick=async()=>{
 
 /* ---------- result, share, save ---------- */
 function out(){
-  const jpg=fmt==='jpg',type=jpg?'image/jpeg':'image/png';let s=cv;
-  if(jpg){s=document.createElement('canvas');s.width=cv.width;s.height=cv.height;const x=s.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,s.width,s.height);x.drawImage(cv,0,0)}
+  const jpg=fmt==='jpg',type=jpg?'image/jpeg':'image/png',b0=$('#crop').checked?cropBox:{x:0,y:0,w:cv.width,h:cv.height};
+  const s=document.createElement('canvas');s.width=b0.w;s.height=b0.h;const x=s.getContext('2d');
+  if(jpg){x.fillStyle='#fff';x.fillRect(0,0,s.width,s.height)}
+  x.drawImage(cv,b0.x,b0.y,b0.w,b0.h,0,0,b0.w,b0.h);
   s.toBlob(b=>{
     if(!b){say('Could not create the image. Try fewer or smaller pieces.',1);return}
     curFile=new File([b],'joined.'+(jpg?'jpg':'png'),{type});
