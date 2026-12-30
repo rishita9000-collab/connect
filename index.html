@@ -42,9 +42,6 @@ h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
 #res{display:none;margin-top:10px}
 .strip{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#000}
 .strip img{display:block;width:100%;height:auto}
-.tab{position:absolute;background:var(--seam)}
-.tab.h{top:0;width:2px;height:14px}
-.tab.v{left:0;height:2px;width:14px}
 .hint{color:var(--mute);font-size:14px;margin:10px 0}
 .acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
 .acts .go{width:auto;flex:1 1 200px}
@@ -77,7 +74,7 @@ h1{font:700 34px/1.1 Georgia,"Times New Roman",serif;margin:0 0 6px}
 
   <section id="res">
     <div class="strip" id="strip"><img id="out" alt="Joined image"></div>
-    <p class="hint">Empty corners from uneven shots are filled from the nearest edge of the picture. Small tabs on the edge mark where pieces met.</p>
+    <p class="hint">Empty corners from uneven shots are filled from the nearest edge of the picture.</p>
     <label class="chk"><input type="checkbox" id="crop"> Crop edges (cuts away the filled corners)</label>
     <div class="chips" id="fmts">
       <button class="chip" data-v="png" aria-pressed="true">PNG</button>
@@ -123,7 +120,11 @@ $('#thumbs').onclick=e=>{
 function chips(box,cb){$(box).onclick=e=>{const b=e.target.closest('.chip');if(!b)return;[...$(box).children].forEach(c=>c.setAttribute('aria-pressed',c===b));cb(b.dataset.v)}}
 chips('#dirs',v=>dir=v);
 chips('#fmts',v=>{fmt=v;if(cv)out()});
-$('#crop').onchange=()=>{if(cv)out()};
+$('#crop').onchange=()=>{
+  if(!cv)return;out();
+  const none=cropBox.w>=cv.width&&cropBox.h>=cv.height;
+  $('#msg').textContent=$('#crop').checked&&none?lastMsg+'\n\nCrop edges: nothing to crop, all pieces line up.':lastMsg;
+};
 
 /* ---------- matching ---------- */
 function gray(im,s){
@@ -207,7 +208,8 @@ function order(o,auto){
 
 /* ---------- join ---------- */
 const wait=()=>new Promise(r=>setTimeout(r,40));
-function say(t,err){const m=$('#msg');m.textContent=t;m.className=err?'err':''}
+let lastMsg='';
+function say(t,err){lastMsg=t;const m=$('#msg');m.textContent=t;m.className=err?'err':''}
 $('#go').onclick=async()=>{
   say('Looking for the overlaps. This can take a few seconds...');$('#go').disabled=true;await wait();
   try{
@@ -267,8 +269,6 @@ function out(){
     const r=new FileReader();
     r.onload=()=>{
       $('#out').src=r.result;const a=$('#dl');a.href=r.result;a.download=curFile.name;
-      const st=$('#strip');[...st.querySelectorAll('.tab')].forEach(t=>t.remove());
-      seams.forEach(f=>{const t=document.createElement('div');t.className='tab '+orient;if(orient==='h')t.style.left=(f*100)+'%';else t.style.top=(f*100)+'%';st.appendChild(t)});
       $('#res').style.display='block';$('#res').scrollIntoView({behavior:'smooth',block:'start'});
     };
     r.readAsDataURL(b);
